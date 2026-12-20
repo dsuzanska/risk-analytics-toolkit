@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+reports/*
+!reports/.gitkeep
+data/raw/
+.DS_Store

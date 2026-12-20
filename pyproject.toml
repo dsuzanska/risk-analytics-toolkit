@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "analytics-toolkit"
+version = "0.1.0"
+description = "Data quality, EDA, segmentation and explainable risk models for any tabular dataset"
+authors = [{ name = "Daria Suzanska" }]
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = ["pandas", "numpy", "scikit-learn", "PyYAML", "openpyxl"]
+
+[project.optional-dependencies]
+app = ["streamlit"]
+explain = ["shap"]
+dev = ["pytest"]
+
+[project.scripts]
+analytics-toolkit = "analytics_toolkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
