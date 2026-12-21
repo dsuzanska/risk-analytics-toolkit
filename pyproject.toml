@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "analytics-toolkit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Data quality, EDA, segmentation and explainable risk models for any tabular dataset"
 authors = [{ name = "Daria Suzanska" }]
 license = { text = "MIT" }
 requires-python = ">=3.11"
-dependencies = ["pandas", "numpy", "scikit-learn", "PyYAML", "openpyxl"]
+dependencies = ["pandas", "numpy", "scikit-learn", "PyYAML", "openpyxl", "matplotlib", "fpdf2"]
 
 [project.optional-dependencies]
 app = ["streamlit"]
