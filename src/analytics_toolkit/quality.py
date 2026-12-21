@@ -61,8 +61,10 @@ def check_quality(df: pd.DataFrame, cfg: DatasetConfig) -> list[Issue]:
         if rule.max is not None:
             bad |= s > rule.max
         if bad.any():
+            bounds = " and ".join(b for b in (f">= {rule.min:g}" if rule.min is not None else "",
+                                               f"<= {rule.max:g}" if rule.max is not None else "") if b)
             issues.append(Issue("out_of_range", rule.column, Severity.HIGH,
-                                f"{int(bad.sum())} values outside [{rule.min}, {rule.max}]", int(bad.sum())))
+                                f"{int(bad.sum())} values break the rule {bounds}", int(bad.sum())))
 
     if cfg.target and cfg.target in df:
         rate = (df[cfg.target] == cfg.positive_label).mean()

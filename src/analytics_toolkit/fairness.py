@@ -17,7 +17,9 @@ def group_rates(result: ModelResult, df: pd.DataFrame, cfg: DatasetConfig,
             continue
         groups = df.loc[result.X_test.index, attr]
         rates = flagged.groupby(groups, observed=True).mean()
+        sizes = groups.value_counts()
         for group, rate in rates.items():
-            rows.append({"attribute": attr, "group": group, "flag_rate": rate,
+            rows.append({"attribute": attr, "group": group, "n": int(sizes[group]),
+                         "flag_rate": rate,
                          "gap_to_max_pp": round((rates.max() - rate) * 100, 1)})
-    return pd.DataFrame(rows, columns=["attribute", "group", "flag_rate", "gap_to_max_pp"])
+    return pd.DataFrame(rows, columns=["attribute", "group", "n", "flag_rate", "gap_to_max_pp"])

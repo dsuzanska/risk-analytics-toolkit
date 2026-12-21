@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from analytics_toolkit import eda, load_config, run_analysis  # noqa: E402
 from analytics_toolkit.config import infer_config  # noqa: E402
 from analytics_toolkit.data_io import load_table  # noqa: E402
+from analytics_toolkit.findings import key_findings  # noqa: E402
+from analytics_toolkit.pdf_report import build_pdf  # noqa: E402
 from analytics_toolkit.report import render_markdown  # noqa: E402
 
 CONFIGS = Path(__file__).parent / "configs"
@@ -53,9 +55,14 @@ c1, c2, c3, c4 = st.columns(4)
 c1.metric("Rows", f"{res.n_rows:,}")
 c2.metric("Quality findings", len(res.issues))
 c3.metric("High severity", int((res.issues["severity"] == "high").sum()))
-c4.metric("Model AUC", f"{res.model.auc:.3f}" if res.model else "–")
+c4.metric("Best Gini", f"{res.best_model.gini:.3f}" if res.best_model else "–")
 
-tabs = st.tabs(["Profile", "Quality", "EDA", "Segments", "Model", "Report"])
+if res.models:
+    st.subheader("Key findings")
+    for f in key_findings(res):
+        st.markdown(f"- {f.text}")
+
+tabs = st.tabs(["Profile", "Quality", "EDA", "Segments", "Models", "Stability (PSI)", "Report"])
 with tabs[0]:
     st.dataframe(res.profile, width="stretch")
 with tabs[1]:
@@ -71,15 +78,30 @@ with tabs[2]:
 with tabs[3]:
     st.dataframe(res.segments, width="stretch")
 with tabs[4]:
-    if res.model:
-        st.write(f"Logistic regression baseline: AUC {res.model.auc:.3f}, Gini {res.model.gini:.3f}")
-        st.bar_chart(res.model.importance, x="feature", y="importance", horizontal=True)
+    if res.models:
+        st.dataframe(res.comparison, width="stretch", hide_index=True)
+        pick = st.radio("Explain model", [m.label for m in res.models.values()], horizontal=True)
+        m = next(m for m in res.models.values() if m.label == pick)
+        method = "mean |SHAP|" if m.importance_method == "shap" else "permutation importance"
+        st.caption(f"Drivers by {method} on the test set")
+        st.bar_chart(m.importance, x="feature", y="importance", horizontal=True)
         if res.fairness is not None and not res.fairness.empty:
             st.subheader("Group comparison")
-            st.dataframe(res.fairness, width="stretch")
+            st.dataframe(res.fairness, width="stretch", hide_index=True)
     else:
         st.info("No target, no model.")
 with tabs[5]:
+    if res.psi is not None:
+        st.metric("Score PSI", f"{res.score_psi:.3f}" if res.score_psi is not None else "–")
+        st.caption("< 0.10 stable, 0.10–0.25 monitor, > 0.25 significant shift")
+        st.dataframe(res.psi, width="stretch", hide_index=True)
+    else:
+        st.info("Set monitoring_path in the config to compare with a more recent sample.")
+with tabs[6]:
     md = render_markdown(res)
-    st.download_button("Download report (Markdown)", md, file_name=f"report_{cfg.name}.md")
+    col_a, col_b = st.columns(2)
+    col_a.download_button("Download report (Markdown)", md, file_name=f"report_{cfg.name}.md")
+    if res.models:
+        col_b.download_button("Download report (PDF)", bytes(build_pdf(res).output()),
+                              file_name=f"report_{cfg.name}.pdf", mime="application/pdf")
     st.markdown(md)

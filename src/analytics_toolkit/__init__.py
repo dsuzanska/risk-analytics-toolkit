@@ -9,4 +9,4 @@ from .config import DatasetConfig, load_config
 from .pipeline import AnalysisResult, run_analysis
 
 __all__ = ["DatasetConfig", "load_config", "AnalysisResult", "run_analysis"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

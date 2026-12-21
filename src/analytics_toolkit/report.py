@@ -1,4 +1,4 @@
-"""Render an AnalysisResult as a Markdown report for management."""
+"""Render an AnalysisResult as a Markdown report (the PDF lives in pdf_report.py)."""
 
 from __future__ import annotations
 
@@ -6,55 +6,66 @@ from pathlib import Path
 
 import pandas as pd
 
+from .findings import all_findings, key_findings
 from .pipeline import AnalysisResult
 
+SECTION_TITLES = {"data": "Data quality", "risk": "Where the risk sits", "model": "Models",
+                  "monitoring": "Stability (PSI)", "fairness": "Group comparison"}
 
-def _table(df: pd.DataFrame, n: int = 10) -> str:
+
+def _fmt(v) -> str:
+    if isinstance(v, float):
+        return f"{v:,.0f}" if v.is_integer() and abs(v) >= 10 else f"{v:.3f}"
+    return str(v)
+
+
+def _table(df: pd.DataFrame | None, n: int = 10) -> str:
     if df is None or df.empty:
         return "_none_"
-    return df.head(n).to_markdown(index=False) if _has_tabulate() else f"```\n{df.head(n).to_string(index=False)}\n```"
-
-
-def _has_tabulate() -> bool:
-    try:
-        import tabulate  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    df = df.head(n)
+    header = "| " + " | ".join(map(str, df.columns)) + " |"
+    sep = "|" + "|".join("---" for _ in df.columns) + "|"
+    rows = ["| " + " | ".join("" if pd.isna(v) else _fmt(v)
+                              for v in r) + " |" for r in df.itertuples(index=False)]
+    return "\n".join([header, sep, *rows])
 
 
 def render_markdown(res: AnalysisResult) -> str:
     cfg = res.config
-    high = int((res.issues["severity"] == "high").sum()) if not res.issues.empty else 0
-    lines = [f"# Data & risk report: {cfg.name}", "",
-             "## Summary", "",
-             f"- Rows analysed: {res.n_rows:,}",
-             f"- Data quality findings: {len(res.issues)} ({high} high severity)"]
-    if res.model:
-        lines.append(f"- Baseline model: AUC {res.model.auc:.3f}, Gini {res.model.gini:.3f}, "
-                     f"Brier {res.model.brier:.3f}")
-        top = ", ".join(res.model.importance["feature"].head(3))
-        lines.append(f"- Strongest drivers: {top}")
-    lines += ["", "## Data quality", "", _table(res.issues, 20), "",
-              "## Column profile", "", _table(res.profile, 30)]
-    if res.segments is not None:
-        lines += ["", "## Segments", "", _table(res.segments)]
-    if res.model:
-        lines += ["", "## Model drivers (permutation importance on test set)", "",
-                  _table(res.model.importance)]
-    if res.fairness is not None and not res.fairness.empty:
-        lines += ["", "## Group comparison", "",
-                  "Share flagged as risky per group, threshold 0.5. A gap is a signal to "
-                  "investigate, not proof of discrimination.", "", _table(res.fairness)]
-    lines += ["", "---", "_Generated with analytics-toolkit. Baseline analysis; "
+    lines = [f"# Data & risk report: {cfg.name}", "", "## Key findings", ""]
+    lines += [f"{i}. {f.text}" for i, f in enumerate(key_findings(res), 1)]
+    findings = all_findings(res)
+    for section, title in SECTION_TITLES.items():
+        items = [f for f in findings if f.section == section]
+        if not items:
+            continue
+        lines += ["", f"## {title}", ""] + [f"- {f.text}" for f in items]
+        if section == "data":
+            lines += ["", _table(res.issues, 20)]
+        elif section == "risk" and res.segments is not None:
+            lines += ["", "Segments (k-means, medians per segment):", "", _table(res.segments)]
+        elif section == "model":
+            lines += ["", _table(res.comparison), "", "Drivers of the best model:", "",
+                      _table(res.best_model.importance)]
+        elif section == "monitoring":
+            lines += ["", _table(res.psi, 20)]
+        elif section == "fairness":
+            lines += ["", "Share flagged as risky per group (threshold 0.5). A gap is a "
+                          "signal to investigate, not proof of discrimination.", "",
+                      _table(res.fairness, 20)]
+    lines += ["", "## Appendix: column profile", "", _table(res.profile, 40),
+              "", "---", "_Generated with analytics-toolkit. Baseline analysis; "
               "review before using for decisions._", ""]
     return "\n".join(lines)
 
 
-def write_report(res: AnalysisResult, out_dir: str | Path) -> Path:
+def write_report(res: AnalysisResult, out_dir: str | Path, pdf: bool = False) -> Path:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"report_{res.config.name}.md"
     path.write_text(render_markdown(res), encoding="utf-8")
     res.issues.to_csv(out / f"issues_{res.config.name}.csv", index=False)
+    if pdf:
+        from .pdf_report import write_pdf
+        write_pdf(res, out / f"report_{res.config.name}.pdf")
     return path

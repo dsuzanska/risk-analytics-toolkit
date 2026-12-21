@@ -10,7 +10,8 @@ types, plausibility rules, protected attributes) lives in a YAML file in
 [`configs/`](configs/). The code does not change between a credit portfolio,
 card transactions, HR data or sales data.
 
-> Status: skeleton (v0.1). Works end to end on a synthetic credit dataset.
+> Status: v0.2. Works end to end on a synthetic credit dataset.
+> **Sample output:** [credit risk report (PDF)](docs/credit_risk_report.pdf)
 
 ## What it does
 
@@ -21,9 +22,11 @@ card transactions, HR data or sales data.
 | Data quality | `quality.py` | findings with severity: missing values, duplicates, repeated IDs, out-of-range values, constant columns, class imbalance |
 | EDA | `eda.py` | risk rate by category, medians by outcome, correlations |
 | Segmentation | `segmentation.py` | k-means segments with size and risk rate |
-| Model | `modeling.py` | logistic regression baseline, AUC / Gini / Brier, permutation importance; optional SHAP |
+| Models | `modeling.py` | logistic regression baseline vs. gradient boosting challenger on the same split: AUC, Gini, KS, Brier; drivers via SHAP (permutation importance if SHAP is missing) |
+| Stability | `monitoring.py` | Population Stability Index (PSI) per feature and for the model score, against a more recent sample |
 | Group comparison | `fairness.py` | flag rate per group of a protected attribute |
-| Report | `report.py` | Markdown report + CSV of findings |
+| Findings | `findings.py` | plain-language findings with priority (act now / review / info), thresholds as parameters |
+| Report | `report.py`, `pdf_report.py` | Markdown report, CSV of findings, PDF management report with charts |
 
 ## Quick start
 
@@ -33,13 +36,14 @@ pip install -r requirements-dev.txt
 
 pytest                                   # tests
 streamlit run app.py                     # web app
-PYTHONPATH=src python -m analytics_toolkit --config configs/credit_risk.yaml   # report into reports/
+PYTHONPATH=src python -m analytics_toolkit --config configs/credit_risk.yaml --pdf   # reports/ (Markdown + PDF)
 ```
 
 ## Datasets
 
 - `configs/credit_risk.yaml`: synthetic credit portfolio in `data/sample/`, made by
-  `scripts/make_sample_data.py`, with planted quality problems.
+  `scripts/make_sample_data.py`, with planted quality problems, plus a later
+  quarter (`--recent`: lower incomes, larger loans) for the PSI check.
 - `configs/german_credit.yaml`: the open Statlog German Credit dataset
   (UCI, CC BY 4.0). Run `python scripts/download_german_credit.py` first.
 
@@ -57,20 +61,30 @@ src/analytics_toolkit/     the package (no Streamlit inside)
 tests/                     pytest
 ```
 
+## Reading the model comparison
+
+A challenger only replaces the baseline if it gains materially (default: +0.03 Gini)
+*and* can be explained. On the synthetic data, gradient boosting does not beat the
+logistic regression, so the report recommends keeping the simpler model. PSI uses the
+common credit-risk rule of thumb: < 0.10 stable, 0.10-0.25 monitor, > 0.25 significant
+shift. These are conventions, not regulatory limits.
+
 ## Roadmap
 
+- [x] PDF management report with findings
+- [x] Gradient boosting challenger with SHAP explanations
+- [x] Population stability index (PSI) for features and scores
 - [ ] Report templates per use case (credit risk, transaction anomalies, churn)
 - [ ] Anomaly detection for transactions (Isolation Forest)
 - [ ] Cohort and churn analysis for product data
-- [ ] PDF export of the management report
-- [ ] Gradient boosting model next to the baseline, with SHAP plots
-- [ ] Model monitoring: population stability index (PSI) between two periods
+- [ ] Calibration check and score bands (rating grades)
 
 ## Kurzfassung (Deutsch)
 
 Ein Werkzeug für beliebige Tabellendaten: Datenprofil, Datenqualitätsprüfung,
-explorative Analyse, Segmentierung, ein erklärbares Basismodell und ein Bericht
-fürs Management. Der Datensatz wird über eine YAML-Konfiguration ausgetauscht,
+explorative Analyse, Segmentierung, logistische Regression als Basismodell gegen
+Gradient Boosting (mit SHAP-Erklärungen), Stabilitätsmonitoring per PSI und ein
+PDF-Bericht mit Kernaussagen fürs Management. Der Datensatz wird über eine YAML-Konfiguration ausgetauscht,
 der Code bleibt gleich. Demo mit synthetischen Kreditdaten; Anbindung an den
 offenen German-Credit-Datensatz (UCI) ist vorbereitet.
 
