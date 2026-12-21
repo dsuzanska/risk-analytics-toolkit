@@ -20,6 +20,7 @@ class RangeRule:
 class DatasetConfig:
     name: str
     path: str | None = None
+    monitoring_path: str | None = None  # a later sample of the same data, for PSI
     target: str | None = None
     positive_label: Any = 1
     id_columns: list[str] = field(default_factory=list)
@@ -50,9 +51,11 @@ def load_config(path: str | Path) -> DatasetConfig:
     path = Path(path)
     with path.open(encoding="utf-8") as fh:
         cfg = DatasetConfig.from_dict(yaml.safe_load(fh))
-    if cfg.path and not Path(cfg.path).is_absolute():
-        # Data paths in a config are relative to the project root (the config's parent folder).
-        cfg.path = str((path.parent.parent / cfg.path).resolve())
+    root = path.parent.parent  # data paths are relative to the project root
+    for attr in ("path", "monitoring_path"):
+        value = getattr(cfg, attr)
+        if value and not Path(value).is_absolute():
+            setattr(cfg, attr, str((root / value).resolve()))
     return cfg
 
 

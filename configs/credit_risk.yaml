@@ -2,6 +2,7 @@
 # Copy this file to plug in another dataset: only column names change.
 name: credit_sample
 path: data/sample/credit_sample.csv
+monitoring_path: data/sample/credit_sample_recent.csv  # later quarter, for PSI
 target: default
 positive_label: 1
 id_columns: [loan_id]
