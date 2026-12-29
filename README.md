@@ -1,93 +1,100 @@
 # Data Quality & Risk Analytics Toolkit
 
-One pipeline for any tabular dataset: load a CSV or Excel file, and the toolkit
-profiles the columns, runs data quality checks, explores where the risk sits,
-segments the records, fits an explainable baseline model and writes a report
-for management.
+[![tests](https://github.com/dsuzanska/risk-analytics-toolkit/actions/workflows/tests.yml/badge.svg)](https://github.com/dsuzanska/risk-analytics-toolkit/actions/workflows/tests.yml)
 
-The dataset is swappable. Everything specific to a dataset (file, target, column
-types, plausibility rules, protected attributes) lives in a YAML file in
-[`configs/`](configs/). The code does not change between a credit portfolio,
-card transactions, HR data or sales data.
+A Python toolkit that takes a table of loans or transactions, checks the data,
+finds where the risk sits, compares an interpretable model with a stronger
+challenger, and writes a management report as a PDF.
 
-> Status: v0.2. Works end to end on a synthetic credit dataset.
-> **Sample output:** [credit risk report (PDF)](docs/credit_risk_report.pdf)
+**Read a result first:** [report on 1,000 real loans (PDF)](docs/german_credit_report.pdf)
+
+![Web app with the South German Credit data](docs/screenshot.png)
+
+## Results on real data
+
+South German Credit: 1,000 loans from 1973-1975, 30% of them bad.
+
+| Question | Result |
+|---|---|
+| Does gradient boosting beat logistic regression? | No. Cross-validated Gini is 0.58 against 0.58, so the report recommends the simpler model. |
+| How good is that model on unseen loans? | Gini 0.55 (AUC 0.78) on 300 test loans. |
+| Are the probabilities usable? | Broadly: Hosmer-Lemeshow p = 0.09. The five rating grades are not strictly monotonic, so they would need re-cutting. |
+| What does the cut-off cost? | If a missed bad loan costs 5x a rejected good one, a cut-off of 0.17 costs 53 units per 100 applications instead of 89 at 0.50. The price is a 71% rejection rate. |
+| Do groups get different outcomes? | Age is not a model input, yet applicants aged 25 or younger are flagged 16 percentage points more often. Their observed bad rate is also higher (42% against 26%). |
 
 ## What it does
 
 | Step | Module | Output |
 |---|---|---|
-| Load | `data_io.py` | CSV (`,` or `;`), Excel, Parquet |
-| Profile | `profiling.py` | type, missing share, unique values, range per column |
-| Data quality | `quality.py` | findings with severity: missing values, duplicates, repeated IDs, out-of-range values, constant columns, class imbalance |
-| EDA | `eda.py` | risk rate by category, medians by outcome, correlations |
-| Segmentation | `segmentation.py` | k-means segments with size and risk rate |
-| Models | `modeling.py` | logistic regression baseline vs. gradient boosting challenger on the same split: AUC, Gini, KS, Brier; drivers via SHAP (permutation importance if SHAP is missing) |
-| Stability | `monitoring.py` | Population Stability Index (PSI) per feature and for the model score, against a more recent sample |
-| Group comparison | `fairness.py` | flag rate per group of a protected attribute |
-| Findings | `findings.py` | plain-language findings with priority (act now / review / info), thresholds as parameters |
-| Report | `report.py`, `pdf_report.py` | Markdown report, CSV of findings, PDF management report with charts |
+| Data quality | `quality.py`, `profiling.py` | missing values, duplicates, repeated IDs, impossible values, each with a severity |
+| Cleaning | `cleaning.py` | duplicates removed, impossible values set to missing, every change logged |
+| Segmentation | `segmentation.py`, `eda.py` | k-means segments and risk rate per group |
+| Models | `modeling.py` | logistic regression against gradient boosting: Gini, AUC, KS, Brier, drivers by SHAP |
+| Decision | `decisions.py` | cost of different cut-offs |
+| Calibration | `calibration.py` | rating grades, observed against predicted rate, Hosmer-Lemeshow test |
+| Fairness | `fairness.py` | outcomes per group of a protected attribute, with a significance test |
+| Stability | `monitoring.py` | Population Stability Index (PSI) against a later sample |
+| Anomalies | `anomaly.py` | Isolation Forest for transactions, no labels needed |
+| Report | `findings.py`, `report.py`, `pdf_report.py` | findings in plain language with a priority, as PDF and Markdown |
 
-## Quick start
+## Method choices
+
+- **The model is chosen on training data only.** A challenger replaces the baseline
+  only if it adds at least 0.03 Gini in 5-fold cross-validation. The test set just
+  reports the result.
+- **Models never see records the quality checks reject.** Duplicates are removed
+  before the split, so no loan is in both training and test data.
+- **Protected attributes are never model inputs.** They are used only to compare
+  outcomes. Groups with fewer than 30 test cases are not compared.
+- **The corrected dataset is used.** The popular "German Credit" file has severe
+  errors in its code table. In both versions sex cannot be recovered from the
+  data, so this project makes no claim about gender.
+
+## Limits
+
+- The loans are 50 years old and bad loans were heavily oversampled. The project
+  shows a method; it says nothing about today's credit market.
+- Some groups look counterintuitive (home owners have a 41% bad rate). The labels follow
+  the code table of the corrected source; I did not adjust them.
+- With 300 test loans, differences of a few Gini points are noise.
+- The other two datasets are synthetic. They show that the checks find planted
+  errors, drift and fraud, not how well this would work in a real bank.
+- PSI limits (0.10 and 0.25) and the 0.03 Gini rule are conventions, not regulation.
+
+## Run it
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-pytest                                   # tests
-streamlit run app.py                     # web app
-PYTHONPATH=src python -m analytics_toolkit --config configs/credit_risk.yaml --pdf   # reports/ (Markdown + PDF)
+streamlit run app.py        # web app
+pytest                      # tests
+PYTHONPATH=src python -m analytics_toolkit --config configs/german_credit.yaml --pdf   # writes to reports/
 ```
 
 ## Datasets
 
-- `configs/credit_risk.yaml`: synthetic credit portfolio in `data/sample/`, made by
-  `scripts/make_sample_data.py`, with planted quality problems, plus a later
-  quarter (`--recent`: lower incomes, larger loans) for the PSI check.
-- `configs/german_credit.yaml`: the open Statlog German Credit dataset
-  (UCI, CC BY 4.0). Run `python scripts/download_german_credit.py` first.
+| Config | Data | Report |
+|---|---|---|
+| `german_credit.yaml` | real, open: 1,000 loans | [PDF](docs/german_credit_report.pdf) |
+| `credit_risk.yaml` | synthetic loans with planted errors and a later sample with drift | [PDF](docs/credit_risk_report.pdf) |
+| `transactions.yaml` | synthetic card payments with 1.5% fraud | [PDF](docs/transactions_report.pdf) |
 
-Add your own: copy a config, set `path`, `target` and the column lists. In the
-web app you can also upload a file directly; column types are then inferred.
+To use your own data, copy a config and change the file path and column names. The
+code stays the same. The web app also accepts a CSV or Excel upload.
 
-## Project layout
-
-```
-app.py                     Streamlit front end
-configs/                   one YAML per dataset
-data/sample/               synthetic demo data
-scripts/                   data generation and download
-src/analytics_toolkit/     the package (no Streamlit inside)
-tests/                     pytest
-```
-
-## Reading the model comparison
-
-A challenger only replaces the baseline if it gains materially (default: +0.03 Gini)
-*and* can be explained. On the synthetic data, gradient boosting does not beat the
-logistic regression, so the report recommends keeping the simpler model. PSI uses the
-common credit-risk rule of thumb: < 0.10 stable, 0.10-0.25 monitor, > 0.25 significant
-shift. These are conventions, not regulatory limits.
-
-## Roadmap
-
-- [x] PDF management report with findings
-- [x] Gradient boosting challenger with SHAP explanations
-- [x] Population stability index (PSI) for features and scores
-- [ ] Report templates per use case (credit risk, transaction anomalies, churn)
-- [ ] Anomaly detection for transactions (Isolation Forest)
-- [ ] Cohort and churn analysis for product data
-- [ ] Calibration check and score bands (rating grades)
+Data source: South German Credit (2020). UCI Machine Learning Repository,
+[doi.org/10.24432/C5QG88](https://doi.org/10.24432/C5QG88), CC BY 4.0. Column names and
+labels were translated; see `scripts/download_german_credit.py`.
 
 ## Kurzfassung (Deutsch)
 
-Ein Werkzeug für beliebige Tabellendaten: Datenprofil, Datenqualitätsprüfung,
-explorative Analyse, Segmentierung, logistische Regression als Basismodell gegen
-Gradient Boosting (mit SHAP-Erklärungen), Stabilitätsmonitoring per PSI und ein
-PDF-Bericht mit Kernaussagen fürs Management. Der Datensatz wird über eine YAML-Konfiguration ausgetauscht,
-der Code bleibt gleich. Demo mit synthetischen Kreditdaten; Anbindung an den
-offenen German-Credit-Datensatz (UCI) ist vorbereitet.
+Python-Toolkit für Kredit- und Transaktionsdaten: prüft die Datenqualität, zeigt
+Risikosegmente, vergleicht logistische Regression mit Gradient Boosting (Gini, KS,
+SHAP), prüft Kalibrierung, Fairness und Stabilität (PSI) und erstellt einen
+PDF-Bericht fürs Management. Auf 1.000 echten Krediten bringt Gradient Boosting
+keinen Mehrwert, deshalb empfiehlt der Bericht das einfachere, erklärbare Modell.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Code: MIT, see [LICENSE](LICENSE). German Credit data: CC BY 4.0.

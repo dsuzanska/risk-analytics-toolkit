@@ -4,5 +4,4 @@ __pycache__/
 .pytest_cache/
 reports/*
 !reports/.gitkeep
-data/raw/
 .DS_Store
