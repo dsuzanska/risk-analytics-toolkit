@@ -1,18 +1,26 @@
-# Open data: Statlog German Credit (UCI, CC BY 4.0).
-# Run scripts/download_german_credit.py first.
+# Real, open data: South German Credit, 1,000 loans from 1973-1975 (UCI, CC BY 4.0).
+# Made by scripts/download_german_credit.py from the corrected version of the data.
 name: german_credit
-path: data/raw/german_credit.csv
+title: South German Credit (real data, 1973-1975)
+path: data/open/german_credit.csv
+report_template: credit_risk
 target: bad_credit
+target_name: bad credit
 positive_label: 1
 id_columns: [application_id]
-numeric: [duration, credit_amount, installment_rate, residence_since, age,
-          existing_credits, num_dependents]
-categorical: [checking_status, credit_history, purpose, savings, employment_since,
-              personal_status_sex, other_debtors, property, other_installment_plans,
-              housing, job, telephone, foreign_worker]
-segment_features: [duration, credit_amount, age]
+numeric: [duration_months, amount_dm]
+categorical: [checking_account, credit_history, purpose, savings, employed_since,
+              installment_rate, other_debtors, residence_since, property,
+              other_installment_plans, housing, number_credits, job, people_liable,
+              telephone]
+# Kept out of the model and used only to compare outcomes between groups.
+# personal_status_sex is also left out. It cannot be used for a gender check:
+# single men and non-single women share one code in the source.
+protected_attributes: [age_group, foreign_worker]
+segment_features: [duration_months, amount_dm]
 n_segments: 4
-protected_attributes: [personal_status_sex, foreign_worker]
+n_grades: 5          # 300 test loans, so 60 per grade
+cost_ratio: 5        # a missed bad credit costs 5x a rejected good one (UCI cost matrix)
 range_rules:
   - {column: age, min: 18, max: 100}
-  - {column: credit_amount, min: 0}
+  - {column: amount_dm, min: 0}
