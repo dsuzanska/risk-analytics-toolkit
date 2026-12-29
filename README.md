@@ -95,6 +95,14 @@ SHAP), prüft Kalibrierung, Fairness und Stabilität (PSI) und erstellt einen
 PDF-Bericht fürs Management. Auf 1.000 echten Krediten bringt Gradient Boosting
 keinen Mehrwert, deshalb empfiehlt der Bericht das einfachere, erklärbare Modell.
 
+## AI-Assisted Development
+
+AI tools (ChatGPT) were used to support the development of selected analytical components, explore implementation alternatives, assist with debugging and improve documentation.
+
+The project author was responsible for defining the analytical workflow, selecting and evaluating relevant methodologies, integrating the components and validating their outputs.
+
+AI-generated code suggestions were reviewed and tested to ensure consistency with the intended analytical logic and expected results.
+
 ## License
 
 Code: MIT, see [LICENSE](LICENSE). German Credit data: CC BY 4.0.
