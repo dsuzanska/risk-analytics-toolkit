@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import BytesIO
 
 import matplotlib
+import matplotlib.ticker
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -75,4 +76,24 @@ def psi_chart(psi) -> BytesIO:
         ax.axvline(x, color=TEXT_2, linewidth=0.8, linestyle="--")
     ax.set_xlim(0, max(psi["psi"].max(), monitoring.MONITOR) * 1.45)
     _style(ax, "Population stability per feature (dashed: 0.10 and 0.25)")
+    return _png(fig)
+
+
+def grade_chart(bands, target_name: str = "default") -> BytesIO:
+    """Observed vs predicted rate per rating grade (grouped bars, two series)."""
+    import numpy as np
+
+    x = np.arange(len(bands))
+    w = 0.38
+    fig, ax = plt.subplots(figsize=(6.4, 2.8))
+    ax.bar(x - w / 2 - 0.01, bands["observed"], w, color=SERIES[0], label="Observed")
+    ax.bar(x + w / 2 + 0.01, bands["predicted"], w, color=SERIES[1], label="Predicted")
+    for xi, v in zip(x, bands["observed"]):
+        ax.text(xi - w / 2, v, f"{v:.0%}", ha="center", va="bottom", fontsize=7, color=TEXT)
+    ax.set_xticks(x, bands["grade"])
+    ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.legend(fontsize=7.5, frameon=False, loc="upper left")
+    _style(ax, f"Observed vs predicted {target_name} rate per rating grade (A = lowest risk)")
+    ax.grid(axis="x", visible=False)
+    ax.grid(axis="y", color=GRID, linewidth=0.6)
     return _png(fig)

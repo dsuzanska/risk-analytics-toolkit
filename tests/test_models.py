@@ -62,7 +62,7 @@ def test_sample_drift_is_reported(res):
 
 def test_findings_cover_every_section(res):
     sections = {f.section for f in all_findings(res)}
-    assert sections == {"data", "risk", "model", "monitoring", "fairness"}
+    assert sections == {"data", "risk", "model", "calibration", "monitoring", "fairness"}
     top = key_findings(res)
     assert 1 <= len(top) <= 5 and top[0].priority == 1
 

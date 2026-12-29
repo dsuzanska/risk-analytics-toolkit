@@ -19,6 +19,7 @@ class RangeRule:
 @dataclass
 class DatasetConfig:
     name: str
+    title: str | None = None  # shown in the app and in reports
     path: str | None = None
     monitoring_path: str | None = None  # a later sample of the same data, for PSI
     target: str | None = None
@@ -31,7 +32,12 @@ class DatasetConfig:
     protected_attributes: list[str] = field(default_factory=list)
     range_rules: list[RangeRule] = field(default_factory=list)
     max_missing_share: float = 0.2
-    report_template: str = "management"
+    anomaly_features: list[str] = field(default_factory=list)  # empty = no anomaly step
+    anomaly_share: float = 0.02  # share of records to flag as unusual
+    report_template: str = "credit_risk"  # credit_risk | transactions | generic
+    n_grades: int = 7  # rating grades; fewer for small samples
+    cost_ratio: float | None = None  # cost of a missed bad case / cost of a rejected good one
+    target_name: str = "default"  # used in report text: "default rate", "fraud rate"
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "DatasetConfig":
@@ -44,7 +50,12 @@ class DatasetConfig:
         return cls(**raw)
 
     def feature_columns(self) -> list[str]:
-        return [*self.numeric, *self.categorical]
+        """Model inputs. Protected attributes are never among them."""
+        return [c for c in [*self.numeric, *self.categorical] if c not in self.protected_attributes]
+
+    @property
+    def label(self) -> str:
+        return self.title or self.name
 
 
 def load_config(path: str | Path) -> DatasetConfig:
@@ -61,8 +72,11 @@ def load_config(path: str | Path) -> DatasetConfig:
 
 def infer_config(df, name: str = "uploaded", target: str | None = None) -> DatasetConfig:
     """Build a config for a file with no YAML: guess column types from dtypes."""
-    cols = [c for c in df.columns if c != target]
-    numeric = [c for c in cols if df[c].dtype.kind in "if"]
+    ids = [c for c in df.columns if c != target and len(df) > 20 and df[c].is_unique and df[c].dtype.kind not in "f"
+           and (df[c].dtype.kind not in "iu" or str(c).lower().endswith("id"))]
+    cols = [c for c in df.columns if c != target and c not in ids]
+    numeric = [c for c in cols if df[c].dtype.kind in "iuf"]
     categorical = [c for c in cols if c not in numeric and df[c].nunique() <= 50]
-    return DatasetConfig(name=name, target=target, numeric=numeric,
-                         categorical=categorical, segment_features=numeric[:5])
+    return DatasetConfig(name=name, target=target, id_columns=ids, numeric=numeric,
+                         categorical=categorical, segment_features=numeric[:5],
+                         report_template="generic", target_name="positive")

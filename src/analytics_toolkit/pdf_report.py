@@ -11,7 +11,7 @@ from fpdf import FPDF
 from . import charts
 from .findings import all_findings, key_findings
 from .pipeline import AnalysisResult
-from .report import SECTION_TITLES, _fmt
+from .report import SECTION_TITLES, _fmt, report_title
 
 INK, MUTED, ACCENT, RULE = (25, 25, 25), (102, 102, 102), (31, 78, 121), (220, 220, 220)
 PRIORITY = {1: "Act now", 2: "Review", 3: "Info"}
@@ -47,7 +47,7 @@ class Report(FPDF):
     def h1(self, text):
         self.set_font("Helvetica", "B", 18)
         self.set_text_color(*INK)
-        self.multi_cell(0, 9, _latin1(text), new_x="LMARGIN", new_y="NEXT")
+        self.multi_cell(0, 9, _latin1(text), align="L", new_x="LMARGIN", new_y="NEXT")
 
     def h2(self, text):
         if self.get_y() > 240:
@@ -63,7 +63,7 @@ class Report(FPDF):
     def para(self, text, size=9.5, color=INK, style=""):
         self.set_font("Helvetica", style, size)
         self.set_text_color(*color)
-        self.multi_cell(0, 5, _latin1(text), new_x="LMARGIN", new_y="NEXT")
+        self.multi_cell(0, 5, _latin1(text), align="L", new_x="LMARGIN", new_y="NEXT")
 
     def bullet(self, text, tag: str | None = None):
         self.set_font("Helvetica", "B" if tag else "", 8 if tag else 9.5)
@@ -71,13 +71,19 @@ class Report(FPDF):
         self.cell(18 if tag else 5, 5, _latin1(tag or "-"))
         self.set_font("Helvetica", "", 9.5)
         self.set_text_color(*INK)
-        self.multi_cell(0, 5, _latin1(text), new_x="LMARGIN", new_y="NEXT")
+        self.multi_cell(0, 5, _latin1(text), align="L", new_x="LMARGIN", new_y="NEXT")
         self.ln(0.8)
+
+    def keep_together(self, height: float):
+        """Start a new page if a block of this height would be split."""
+        if self.will_page_break(height):
+            self.add_page()
 
     def data_table(self, df: pd.DataFrame, max_rows: int = 15):
         if df is None or df.empty:
             return
         df = df.head(max_rows)
+        self.keep_together(5.6 * (len(df) + 2))
         self.set_font("Helvetica", "", 8)
         self.set_text_color(*INK)
         with self.table(borders_layout="HORIZONTAL_LINES", line_height=5.2,
@@ -97,7 +103,7 @@ class Report(FPDF):
 
 def build_pdf(res: AnalysisResult) -> Report:
     cfg = res.config
-    title = f"Credit risk data & model review: {cfg.name}"
+    title = report_title(res)
     pdf = Report(title)
     pdf.add_page()
     pdf.h1(title)
@@ -107,10 +113,10 @@ def build_pdf(res: AnalysisResult) -> Report:
 
     # Headline numbers
     best = res.best_model
-    tiles = [("Records", f"{res.n_rows:,}"),
-             ("Default rate", f"{res.target_rate:.1%}" if res.target_rate is not None else "-"),
+    tiles = [("Records checked", f"{res.n_rows:,}"),
+             (f"{cfg.target_name.capitalize()} rate", f"{res.target_rate:.1%}" if res.target_rate is not None else "-"),
              ("High-severity data issues", str(int((res.issues["severity"] == "high").sum()))),
-             ("Best Gini", f"{best.gini:.3f}" if best else "-")]
+             ("Gini (test set)", f"{best.gini:.3f}" if best else "-")]
     w = (pdf.w - pdf.l_margin - pdf.r_margin) / len(tiles)
     y = pdf.get_y()
     for i, (label, value) in enumerate(tiles):
@@ -142,28 +148,52 @@ def build_pdf(res: AnalysisResult) -> Report:
             hot = _riskiest_categories(res)
             if not hot.empty:
                 pdf.image_buf(charts.hbar(hot["label"], hot["target_rate"],
-                                          "Default rate of the riskiest groups",
+                                          f"{cfg.target_name.capitalize()} rate of the riskiest groups",
                                           ref=res.target_rate))
             if res.segments is not None:
+                pdf.keep_together(5.6 * (len(res.segments) + 3))
                 pdf.para("Segments (k-means on numeric features; medians):", size=8.5, color=MUTED)
                 pdf.data_table(res.segments.round(3))
         elif section == "model":
             pdf.data_table(res.comparison)
+            pdf.data_table(res.decisions)
             pdf.image_buf(charts.roc_chart(res.models), w=95)
             imp = best.importance.head(8)
             method = "mean |SHAP|" if best.importance_method == "shap" else "permutation importance"
             pdf.image_buf(charts.hbar(imp["feature"], imp["importance"],
                                       f"Risk drivers, {best.label} ({method})", fmt="{:.3f}"))
+        elif section == "calibration":
+            pdf.image_buf(charts.grade_chart(res.bands, cfg.target_name))
+            pdf.data_table(res.bands.round(3))
+        elif section == "anomaly":
+            pdf.keep_together(5.6 * 13)
+            pdf.para("Most unusual records (highest anomaly score first):", size=8.5, color=MUTED)
+            top = res.anomalies.top
+            keep = list(top.columns[:6]) + ([cfg.target] if cfg.target in top else [])
+            pdf.data_table(top[list(dict.fromkeys(keep))], 10)
         elif section == "monitoring":
             pdf.image_buf(charts.psi_chart(res.psi))
         elif section == "fairness":
-            pdf.para("Share of applicants flagged as risky (score >= 0.5) per group. A gap is "
+            pdf.para(f"Share flagged as risky (score >= {res.threshold:.2f}) per group. A gap is "
                      "a signal to investigate, not proof of discrimination.", size=8.5, color=MUTED)
             pdf.data_table(res.fairness.round(3), 20)
 
     pdf.h2("Method and limits")
-    pdf.para("Both models use the same stratified 70/30 split. Gini = 2 x AUC - 1; KS is the "
-             "maximum distance between the score distributions of defaulters and non-defaulters. "
+    method = "Checks describe the raw data; everything after them uses the cleaned data."
+    if res.models:
+        method += (" Models share one stratified 70/30 split. The model is chosen by 5-fold "
+                   "cross-validation on the training part (cv_gini); the test part only reports "
+                   "the result. Protected attributes are not model inputs.")
+    if res.bands is not None:
+        method += (" Rating grades cut the test-set scores into equal-sized groups "
+                   "(A = lowest risk); calibration compares the mean predicted probability with "
+                   "the observed rate per decile (Hosmer-Lemeshow test).")
+    if res.anomalies is not None:
+        method += (" The anomaly score comes from an Isolation Forest trained without labels; "
+                   "labels are used only to measure how many flagged records were real cases.")
+    pdf.para(method, size=8.5)
+    pdf.para("Gini = 2 x AUC - 1; KS is the "
+             "maximum distance between the score distributions of positive and negative cases. "
              "PSI compares the development sample with a more recent sample; thresholds 0.10 and "
              "0.25 are industry rules of thumb, not regulatory limits. Results are a first "
              "screening and do not replace independent model validation.", size=8.5)

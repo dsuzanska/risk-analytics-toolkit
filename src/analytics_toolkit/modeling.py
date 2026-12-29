@@ -3,7 +3,8 @@
 - ``logistic_regression``: the baseline a bank can explain line by line.
 - ``gradient_boosting``: a challenger that can catch non-linear effects.
 
-Both are trained on the same split, so the comparison is fair. Explanations
+Both see the same split. The choice between them uses cross-validation on the training
+data; the test set is only used to report the result. Explanations
 use SHAP if it is installed and fall back to permutation importance.
 """
 
@@ -17,9 +18,9 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegressionCV
 from sklearn.metrics import brier_score_loss, roc_auc_score, roc_curve
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -29,6 +30,9 @@ MODEL_NAMES = {
     "logistic_regression": "Logistic regression",
     "gradient_boosting": "Gradient boosting",
 }
+
+
+MATERIAL_GAIN = 0.03  # Gini a challenger must add before it replaces the baseline
 
 
 @dataclass
@@ -46,6 +50,8 @@ class ModelResult:
     scores: np.ndarray
     train_scores: np.ndarray
     importance_method: str = "permutation"
+    cv_gini: float | None = None  # mean over folds of the training data
+    cv_std: float | None = None
 
     @property
     def label(self) -> str:
@@ -54,7 +60,11 @@ class ModelResult:
 
 def _estimator(kind: str, random_state: int):
     if kind == "logistic_regression":
-        return LogisticRegression(max_iter=1000)
+        # Regularisation strength is picked by log loss, so the probabilities stay realistic
+        # when there are many categories and few records.
+        folds = StratifiedKFold(5, shuffle=True, random_state=random_state)
+        return LogisticRegressionCV(alphas=np.logspace(-1, 3, 9), cv=folds, scoring="neg_log_loss",
+                                    max_iter=2000)
     if kind == "gradient_boosting":
         return GradientBoostingClassifier(n_estimators=200, max_depth=3, learning_rate=0.05,
                                           subsample=0.8, random_state=random_state)
@@ -63,14 +73,29 @@ def _estimator(kind: str, random_state: int):
 
 def build_pipeline(cfg: DatasetConfig, df: pd.DataFrame, kind: str = "logistic_regression",
                    random_state: int = 42) -> Pipeline:
-    num = [c for c in cfg.numeric if c in df]
-    cat = [c for c in cfg.categorical if c in df]
+    features = cfg.feature_columns()
+    num = [c for c in cfg.numeric if c in features and c in df]
+    cat = [c for c in cfg.categorical if c in features and c in df]
     pre = ColumnTransformer([
         ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), num),
         ("cat", make_pipeline(SimpleImputer(strategy="most_frequent"),
                               OneHotEncoder(handle_unknown="ignore", sparse_output=False)), cat),
     ])
     return Pipeline([("pre", pre), ("model", _estimator(kind, random_state))])
+
+
+def check_target(df: pd.DataFrame, cfg: DatasetConfig, min_cases: int = 20) -> str | None:
+    """Explain in one sentence why the target cannot be modelled, or return None."""
+    if not cfg.target:
+        return None
+    if not [c for c in cfg.feature_columns() if c in df]:
+        return "No usable feature columns were found."
+    known = df[cfg.target].dropna()
+    positives = int((known == cfg.positive_label).sum())
+    if min(positives, len(known) - positives) < min_cases:
+        return (f"'{cfg.target}' has {positives} positive and {len(known) - positives} other cases; "
+                f"at least {min_cases} of each are needed to train and test a model.")
+    return None
 
 
 def split(df: pd.DataFrame, cfg: DatasetConfig, random_state: int = 42):
@@ -96,6 +121,12 @@ def train_model(df: pd.DataFrame, cfg: DatasetConfig, kind: str = "logistic_regr
     result = ModelResult(kind, pipe, auc, 2 * auc - 1, ks_statistic(y_test, scores),
                          brier_score_loss(y_test, scores), pd.DataFrame(),
                          X_train, X_test, y_test, scores, pipe.predict_proba(X_train)[:, 1])
+    folds = min(5, int(y_train.value_counts().min()))
+    if folds >= 2:
+        cv = StratifiedKFold(folds, shuffle=True, random_state=random_state)
+        ginis = 2 * cross_val_score(build_pipeline(cfg, df, kind, random_state), X_train, y_train,
+                                    scoring="roc_auc", cv=cv) - 1
+        result.cv_gini, result.cv_std = float(ginis.mean()), float(ginis.std())
     if explain:
         result.importance, result.importance_method = explain_model(result, random_state)
     return result
@@ -106,8 +137,20 @@ def train_models(df: pd.DataFrame, cfg: DatasetConfig, kinds=tuple(MODEL_NAMES),
     return {k: train_model(df, cfg, k, random_state) for k in kinds}
 
 
+def choose_model(models: dict[str, ModelResult]) -> ModelResult | None:
+    """Keep the interpretable baseline unless the challenger gains materially in cross-validation."""
+    base, challenger = models.get("logistic_regression"), models.get("gradient_boosting")
+    if base and challenger:
+        if None in (base.cv_gini, challenger.cv_gini):
+            return base
+        return challenger if challenger.cv_gini - base.cv_gini >= MATERIAL_GAIN else base
+    return base or challenger
+
+
 def compare_models(models: dict[str, ModelResult]) -> pd.DataFrame:
-    rows = [{"model": m.label, "auc": round(m.auc, 3), "gini": round(m.gini, 3),
+    rows = [{"model": m.label,
+             "cv_gini": None if m.cv_gini is None else round(m.cv_gini, 3),
+             "cv_std": None if m.cv_std is None else round(m.cv_std, 3), "auc": round(m.auc, 3), "gini": round(m.gini, 3),
              "ks": round(m.ks, 3), "brier": round(m.brier, 3)} for m in models.values()]
     return pd.DataFrame(rows).sort_values("gini", ascending=False).reset_index(drop=True)
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import eda, fairness, modeling, monitoring, profiling, quality, segmentation
+from . import anomaly, calibration, cleaning, decisions, eda, fairness, modeling, monitoring, profiling, quality, segmentation
 from .config import DatasetConfig
 from .data_io import load_table
 
@@ -15,16 +15,24 @@ from .data_io import load_table
 @dataclass
 class AnalysisResult:
     config: DatasetConfig
-    n_rows: int
+    n_rows: int  # raw records
+    n_clean: int  # records used after cleaning
     profile: pd.DataFrame
     issues: pd.DataFrame
+    cleaning_log: list[str] = field(default_factory=list)
     target_rate: float | None = None
     segments: pd.DataFrame | None = None
     models: dict[str, modeling.ModelResult] = field(default_factory=dict)
     comparison: pd.DataFrame | None = None
     fairness: pd.DataFrame | None = None
+    decisions: pd.DataFrame | None = None  # cost of different cut-offs
     psi: pd.DataFrame | None = None
     score_psi: float | None = None
+    calibration: pd.DataFrame | None = None  # deciles of the best model
+    bands: pd.DataFrame | None = None  # rating grades of the best model
+    ece: float | None = None
+    hl_pvalue: float | None = None
+    anomalies: anomaly.AnomalyResult | None = None
     target_by_category: dict[str, pd.DataFrame] = field(default_factory=dict)
 
     @property
@@ -34,7 +42,13 @@ class AnalysisResult:
 
     @property
     def best_model(self) -> modeling.ModelResult | None:
-        return max(self.models.values(), key=lambda m: m.gini) if self.models else None
+        """The recommended model, chosen by cross-validation (see modeling.choose_model)."""
+        return modeling.choose_model(self.models)
+
+    @property
+    def threshold(self) -> float:
+        """Score from which a case counts as risky."""
+        return decisions.cutoff(self.config.cost_ratio) if self.config.cost_ratio else 0.5
 
 
 def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
@@ -48,10 +62,16 @@ def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
     if current is None and cfg.monitoring_path and Path(cfg.monitoring_path).exists():
         current = load_table(cfg.monitoring_path)
 
+    # Profile and checks describe the raw data; everything after works on the cleaned copy.
+    raw = df
+    df, cleaning_log = cleaning.clean(raw, cfg)
+    if current is not None:
+        current, _ = cleaning.clean(current, cfg)
     result = AnalysisResult(
-        config=cfg, n_rows=len(df),
-        profile=profiling.profile(df),
-        issues=quality.issues_frame(quality.check_quality(df, cfg)),
+        config=cfg, n_rows=len(raw), n_clean=len(df),
+        profile=profiling.profile(raw),
+        issues=quality.issues_frame(quality.check_quality(raw, cfg)),
+        cleaning_log=cleaning_log,
     )
     if cfg.numeric or cfg.segment_features:
         _, result.segments = segmentation.segment(df, cfg)
@@ -61,9 +81,20 @@ def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
                                      for c in cfg.categorical if c in df}
         result.models = {k: modeling.train_model(df, cfg, k) for k in model_kinds}
         result.comparison = modeling.compare_models(result.models)
-        result.fairness = fairness.group_rates(result.best_model, df, cfg)
+        best = result.best_model
+        result.fairness = fairness.group_rates(best, df, cfg, result.threshold)
+        if cfg.cost_ratio:
+            result.decisions = decisions.compare_policies(best.y_test, best.scores, cfg.cost_ratio)
+    if result.models and cfg.report_template != "transactions":  # PD grades: credit only
+        best = result.best_model
+        result.calibration = calibration.calibration_table(best.y_test, best.scores)
+        result.ece = calibration.expected_calibration_error(best.y_test, best.scores)
+        result.bands = calibration.score_bands(best.y_test, best.scores, cfg.n_grades)
+        result.hl_pvalue = calibration.hosmer_lemeshow(best.y_test, best.scores)
+    if cfg.anomaly_features:
+        result.anomalies = anomaly.detect(df, cfg)
     if current is not None:
         result.psi = monitoring.psi_table(df, current, cfg)
         if result.model is not None:
-            result.score_psi = monitoring.score_psi(result.model.pipeline, df, current)
+            result.score_psi = monitoring.score_psi(result.best_model.pipeline, df, current)
     return result

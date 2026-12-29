@@ -10,7 +10,16 @@ from .findings import all_findings, key_findings
 from .pipeline import AnalysisResult
 
 SECTION_TITLES = {"data": "Data quality", "risk": "Where the risk sits", "model": "Models",
+                  "calibration": "Calibration and rating grades",
+                  "anomaly": "Unusual records (anomaly detection)",
                   "monitoring": "Stability (PSI)", "fairness": "Group comparison"}
+REPORT_TITLES = {"credit_risk": "Credit risk data & model review",
+                 "transactions": "Transaction screening review",
+                 "generic": "Data & risk report"}
+
+
+def report_title(res: AnalysisResult) -> str:
+    return f"{REPORT_TITLES.get(res.config.report_template, REPORT_TITLES['generic'])}: {res.config.label}"
 
 
 def _fmt(v) -> str:
@@ -31,8 +40,7 @@ def _table(df: pd.DataFrame | None, n: int = 10) -> str:
 
 
 def render_markdown(res: AnalysisResult) -> str:
-    cfg = res.config
-    lines = [f"# Data & risk report: {cfg.name}", "", "## Key findings", ""]
+    lines = [f"# {report_title(res)}", "", "## Key findings", ""]
     lines += [f"{i}. {f.text}" for i, f in enumerate(key_findings(res), 1)]
     findings = all_findings(res)
     for section, title in SECTION_TITLES.items():
@@ -45,12 +53,21 @@ def render_markdown(res: AnalysisResult) -> str:
         elif section == "risk" and res.segments is not None:
             lines += ["", "Segments (k-means, medians per segment):", "", _table(res.segments)]
         elif section == "model":
-            lines += ["", _table(res.comparison), "", "Drivers of the best model:", "",
+            lines += ["", _table(res.comparison), "",
+                      "cv_* = 5-fold cross-validation on the training data; other columns = test set."]
+            if res.decisions is not None:
+                lines += ["", _table(res.decisions)]
+            lines += ["", "Drivers of the best model:", "",
                       _table(res.best_model.importance)]
+        elif section == "calibration":
+            lines += ["", _table(res.bands)]
+        elif section == "anomaly":
+            lines += ["", "Most unusual records:", "", _table(res.anomalies.top)]
         elif section == "monitoring":
             lines += ["", _table(res.psi, 20)]
         elif section == "fairness":
-            lines += ["", "Share flagged as risky per group (threshold 0.5). A gap is a "
+            lines += ["", "Share flagged as risky per group "
+                          f"(score >= {res.threshold:.2f}, test set). A gap is a "
                           "signal to investigate, not proof of discrimination.", "",
                       _table(res.fairness, 20)]
     lines += ["", "## Appendix: column profile", "", _table(res.profile, 40),
