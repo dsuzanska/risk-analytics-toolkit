@@ -16,7 +16,7 @@ def segment(df: pd.DataFrame, cfg: DatasetConfig, random_state: int = 42) -> tup
     if not features:
         raise ValueError("No numeric features available for segmentation")
     pipe = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
-                         KMeans(n_clusters=cfg.n_segments, n_init=10, random_state=random_state))
+                         KMeans(n_clusters=min(cfg.n_segments, len(df)), n_init=10, random_state=random_state))
     labels = pd.Series(pipe.fit_predict(df[features]), index=df.index, name="segment")
     summary = df[features].groupby(labels).median()
     summary.insert(0, "n", labels.value_counts().sort_index())

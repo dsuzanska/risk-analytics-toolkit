@@ -137,13 +137,18 @@ def train_models(df: pd.DataFrame, cfg: DatasetConfig, kinds=tuple(MODEL_NAMES),
     return {k: train_model(df, cfg, k, random_state) for k in kinds}
 
 
+def cv_gain(base: ModelResult, challenger: ModelResult) -> float:
+    """Gini gained in cross-validation, from the rounded values that the report shows."""
+    return round(round(challenger.cv_gini, 3) - round(base.cv_gini, 3), 3)
+
+
 def choose_model(models: dict[str, ModelResult]) -> ModelResult | None:
     """Keep the interpretable baseline unless the challenger gains materially in cross-validation."""
     base, challenger = models.get("logistic_regression"), models.get("gradient_boosting")
     if base and challenger:
         if None in (base.cv_gini, challenger.cv_gini):
             return base
-        return challenger if challenger.cv_gini - base.cv_gini >= MATERIAL_GAIN else base
+        return challenger if cv_gain(base, challenger) >= MATERIAL_GAIN else base
     return base or challenger
 
 

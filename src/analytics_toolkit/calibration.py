@@ -31,15 +31,15 @@ def expected_calibration_error(y_true, scores, bins: int = 10) -> float:
 def hosmer_lemeshow(y_true, scores, bins: int = 10) -> float:
     """p-value of the Hosmer-Lemeshow test. Small (< 0.05) = miscalibration beyond noise.
 
-    The scores come from data the model has not seen, so the test has ``bins`` degrees
-    of freedom (``bins - 2`` applies only to the data the model was fitted on).
+    The scores come from data the model has not seen, so the test has one degree of
+    freedom per bin (two fewer applies only to the data the model was fitted on).
     """
     from scipy.stats import chi2
 
     t = calibration_table(y_true, scores, bins)
     p = t["predicted"].clip(1e-6, 1 - 1e-6)
     stat = float((t["n"] * (t["observed"] - p) ** 2 / (p * (1 - p))).sum())
-    return float(chi2.sf(stat, bins))
+    return float(chi2.sf(stat, len(t)))
 
 
 def score_bands(y_true, scores, n_bands: int = 7) -> pd.DataFrame:

@@ -12,6 +12,8 @@ import pandas as pd
 
 
 def cutoff(cost_ratio: float) -> float:
+    if cost_ratio <= 0:
+        raise ValueError("cost_ratio must be greater than 0")
     return 1 / (1 + cost_ratio)
 
 

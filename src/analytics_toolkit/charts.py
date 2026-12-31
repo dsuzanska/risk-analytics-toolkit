@@ -67,7 +67,7 @@ def roc_chart(models) -> BytesIO:
 
 
 def psi_chart(psi) -> BytesIO:
-    psi = psi.iloc[::-1]
+    psi = psi.dropna(subset=["psi"]).iloc[::-1]
     fig, ax = plt.subplots(figsize=(6.4, 0.3 * len(psi) + 1.0))
     ax.barh(psi["feature"], psi["psi"], color=[STATUS[s] for s in psi["status"]], height=0.6)
     for y, (v, s) in enumerate(zip(psi["psi"], psi["status"])):
