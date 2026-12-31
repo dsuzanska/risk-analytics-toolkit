@@ -22,6 +22,17 @@ South German Credit: 1,000 loans from 1973-1975, 30% of them bad.
 | What does the cut-off cost? | If a missed bad loan costs 5x a rejected good one, a cut-off of 0.17 costs 53 units per 100 applications instead of 89 at 0.50. The price is a 71% rejection rate. |
 | Do groups get different outcomes? | Age is not a model input, yet applicants aged 25 or younger are flagged 16 percentage points more often. Their observed bad rate is also higher (42% against 26%). |
 
+## Fraud rules against models
+
+On 6,000 synthetic card payments, four simple rules such as "at night, abroad, at least
+3 times the usual amount" flag 123 payments and find 44 of 90 fraud cases. With the same
+number of alerts, logistic regression finds 55. The rules still have a point: they need no
+known fraud cases, and every alert comes with its reason.
+
+The fraud was generated with the same traits that the rules look for, so this shows how to
+compare, not how well it would work in a bank. Details: [Fraud rules](docs/fraud_rules.md),
+[report (PDF)](docs/transactions_report.pdf).
+
 ## What it does
 
 | Step | Module | Output |
@@ -35,31 +46,27 @@ South German Credit: 1,000 loans from 1973-1975, 30% of them bad.
 | Fairness | `fairness.py` | outcomes per group of a protected attribute, with a significance test |
 | Stability | `monitoring.py` | Population Stability Index (PSI) against a later sample |
 | Anomalies | `anomaly.py` | Isolation Forest for transactions, no labels needed |
+| Alert rules | `rules.py` | rules from the config, compared with the models at the same number of alerts |
 | Report | `findings.py`, `report.py`, `pdf_report.py` | findings in plain language with a priority, as PDF and Markdown |
 
-## Method choices
+## How it works and why
 
-- **The model is chosen on training data only.** A challenger replaces the baseline
-  only if it adds at least 0.03 Gini in 5-fold cross-validation. The test set just
-  reports the result.
-- **Models never see records the quality checks reject.** Duplicates are removed
-  before the split, so no loan is in both training and test data.
-- **Protected attributes are never model inputs.** They are used only to compare
-  outcomes. Groups with fewer than 30 test cases are not compared.
-- **The corrected dataset is used.** The popular "German Credit" file has severe
-  errors in its code table. In both versions sex cannot be recovered from the
-  data, so this project makes no claim about gender.
+| Read this | To find out |
+|---|---|
+| [Architecture](docs/architecture.md) | the order of the steps and why it matters |
+| [Models](docs/models.md) | why logistic regression and gradient boosting, and how one is chosen |
+| [Metrics](docs/metrics.md) | AUC, Gini, calibration and PSI, each with an example |
+| [Fraud rules](docs/fraud_rules.md) | how simple rules do against the models |
+| [Reproducibility](docs/reproducibility.md) | how to get the same numbers |
+| [Assumptions and limits](docs/limitations.md) | what is taken for granted and what the results do not show |
 
-## Limits
+The three most important points:
 
-- The loans are 50 years old and bad loans were heavily oversampled. The project
-  shows a method; it says nothing about today's credit market.
-- Some groups look counterintuitive (home owners have a 41% bad rate). The labels follow
-  the code table of the corrected source; I did not adjust them.
-- With 300 test loans, differences of a few Gini points are noise.
-- The other two datasets are synthetic. They show that the checks find planted
-  errors, drift and fraud, not how well this would work in a real bank.
-- PSI limits (0.10 and 0.25) and the 0.03 Gini rule are conventions, not regulation.
+- The loans are 50 years old and bad ones were heavily oversampled. The project shows a
+  method. It says nothing about today's credit market.
+- The model is chosen by cross-validation on the training data. The test set only reports the result.
+- Age and other protected attributes are never model inputs. They are used only to
+  compare outcomes between groups.
 
 ## Run it
 
@@ -92,7 +99,8 @@ labels were translated; see `scripts/download_german_credit.py`.
 Python-Toolkit für Kredit- und Transaktionsdaten: prüft die Datenqualität, zeigt
 Risikosegmente, vergleicht logistische Regression mit Gradient Boosting (Gini, KS,
 SHAP), prüft Kalibrierung, Fairness und Stabilität (PSI) und erstellt einen
-PDF-Bericht fürs Management. Auf 1.000 echten Krediten bringt Gradient Boosting
+PDF-Bericht fürs Management. Bei Kartenzahlungen vergleicht es einfache Betrugsregeln mit
+den Modellen. Auf 1.000 echten Krediten bringt Gradient Boosting
 keinen Mehrwert, deshalb empfiehlt der Bericht das einfachere, erklärbare Modell.
 
 ## AI-Assisted Development
