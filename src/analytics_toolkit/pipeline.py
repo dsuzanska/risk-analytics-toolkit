@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import anomaly, calibration, cleaning, decisions, eda, fairness, modeling, monitoring, profiling, quality, segmentation
+from . import anomaly, calibration, cleaning, decisions, eda, fairness, modeling, monitoring, profiling, quality, rules, segmentation
 from .config import DatasetConfig
 from .data_io import load_table
 
@@ -33,6 +33,7 @@ class AnalysisResult:
     ece: float | None = None
     hl_pvalue: float | None = None
     anomalies: anomaly.AnomalyResult | None = None
+    rules: rules.RuleResult | None = None
     target_by_category: dict[str, pd.DataFrame] = field(default_factory=dict)
 
     @property
@@ -48,7 +49,7 @@ class AnalysisResult:
     @property
     def threshold(self) -> float:
         """Score from which a case counts as risky."""
-        return decisions.cutoff(self.config.cost_ratio) if self.config.cost_ratio else 0.5
+        return 0.5 if self.config.cost_ratio is None else decisions.cutoff(self.config.cost_ratio)
 
 
 def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
@@ -67,6 +68,11 @@ def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
     df, cleaning_log = cleaning.clean(raw, cfg)
     if current is not None:
         current, _ = cleaning.clean(current, cfg)
+    if df.empty:
+        raise ValueError("The file has no usable rows")
+    problem = modeling.check_target(df, cfg) if cfg.target in df else None
+    if problem:
+        raise ValueError(problem)
     result = AnalysisResult(
         config=cfg, n_rows=len(raw), n_clean=len(df),
         profile=profiling.profile(raw),
@@ -83,7 +89,7 @@ def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
         result.comparison = modeling.compare_models(result.models)
         best = result.best_model
         result.fairness = fairness.group_rates(best, df, cfg, result.threshold)
-        if cfg.cost_ratio:
+        if cfg.cost_ratio is not None:
             result.decisions = decisions.compare_policies(best.y_test, best.scores, cfg.cost_ratio)
     if result.models and cfg.report_template != "transactions":  # PD grades: credit only
         best = result.best_model
@@ -93,6 +99,10 @@ def run_analysis(cfg: DatasetConfig, df: pd.DataFrame | None = None,
         result.hl_pvalue = calibration.hosmer_lemeshow(best.y_test, best.scores)
     if cfg.anomaly_features:
         result.anomalies = anomaly.detect(df, cfg)
+    if cfg.rules:
+        result.rules = rules.evaluate(df, cfg, tuple(result.models),
+                                      result.best_model.name if result.models else None,
+                                      result.anomalies.scores if result.anomalies else None)
     if current is not None:
         result.psi = monitoring.psi_table(df, current, cfg)
         if result.model is not None:

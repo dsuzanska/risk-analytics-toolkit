@@ -17,6 +17,31 @@ class RangeRule:
 
 
 @dataclass
+class Condition:
+    """Limits are inclusive. Set at least one of them."""
+    column: str
+    min: float | None = None
+    max: float | None = None
+    any_of: list[Any] | None = None
+    none_of: list[Any] | None = None
+
+    def __post_init__(self):
+        if self.min is self.max is self.any_of is self.none_of is None:
+            raise ValueError(f"The condition on '{self.column}' has no limit")
+
+
+@dataclass
+class Rule:
+    """An alert rule: applies when all conditions are met."""
+    name: str
+    when: list[Condition]
+
+    def __post_init__(self):
+        if not self.when:
+            raise ValueError(f"Rule '{self.name}' has no conditions")
+
+
+@dataclass
 class DatasetConfig:
     name: str
     title: str | None = None  # shown in the app and in reports
@@ -34,6 +59,8 @@ class DatasetConfig:
     max_missing_share: float = 0.2
     anomaly_features: list[str] = field(default_factory=list)  # empty = no anomaly step
     anomaly_share: float = 0.02  # share of records to flag as unusual
+    rules: list[Rule] = field(default_factory=list)  # empty = no rule step
+    rules_note: str | None = None  # what a reader must know about the rule results
     report_template: str = "credit_risk"  # credit_risk | transactions | generic
     n_grades: int = 7  # rating grades; fewer for small samples
     cost_ratio: float | None = None  # cost of a missed bad case / cost of a rejected good one
@@ -43,6 +70,8 @@ class DatasetConfig:
     def from_dict(cls, raw: dict[str, Any]) -> "DatasetConfig":
         raw = dict(raw)
         raw["range_rules"] = [RangeRule(**r) for r in raw.get("range_rules", [])]
+        raw["rules"] = [Rule(r["name"], [Condition(**c) for c in r["when"]])
+                        for r in raw.get("rules", [])]
         known = set(cls.__dataclass_fields__)
         unknown = set(raw) - known
         if unknown:

@@ -12,6 +12,7 @@ from .pipeline import AnalysisResult
 SECTION_TITLES = {"data": "Data quality", "risk": "Where the risk sits", "model": "Models",
                   "calibration": "Calibration and rating grades",
                   "anomaly": "Unusual records (anomaly detection)",
+                  "rules": "Alert rules compared with the models",
                   "monitoring": "Stability (PSI)", "fairness": "Group comparison"}
 REPORT_TITLES = {"credit_risk": "Credit risk data & model review",
                  "transactions": "Transaction screening review",
@@ -63,6 +64,13 @@ def render_markdown(res: AnalysisResult) -> str:
             lines += ["", _table(res.bands)]
         elif section == "anomaly":
             lines += ["", "Most unusual records:", "", _table(res.anomalies.top)]
+        elif section == "rules":
+            lines += ["", _table(res.rules.per_rule)]
+            if res.rules.comparison is not None:
+                lines += ["", "Same number of alerts for every method:", "",
+                          _table(res.rules.comparison)]
+            lines += ["", "Examples with the reason for the alert:", "",
+                      _table(res.rules.examples)]
         elif section == "monitoring":
             lines += ["", _table(res.psi, 20)]
         elif section == "fairness":

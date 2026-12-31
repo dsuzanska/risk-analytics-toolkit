@@ -171,6 +171,18 @@ def build_pdf(res: AnalysisResult) -> Report:
             top = res.anomalies.top
             keep = list(top.columns[:6]) + ([cfg.target] if cfg.target in top else [])
             pdf.data_table(top[list(dict.fromkeys(keep))], 10)
+        elif section == "rules":
+            pdf.data_table(res.rules.per_rule)
+            table = res.rules.comparison
+            if table is not None:
+                pdf.image_buf(charts.hbar(table["method"], table["cases_found"],
+                                          f"{cfg.target_name.capitalize()} cases found with "
+                                          f"{table['alerts'].iloc[0]} alerts each", fmt="{:.0f}"))
+                pdf.data_table(table)
+            pdf.keep_together(5.6 * 9)
+            pdf.para("Alerts and their reasons (most rules first):", size=8.5, color=MUTED)
+            examples = res.rules.examples
+            pdf.data_table(examples[[*[c for c in cfg.id_columns if c in examples], "reason"]], 6)
         elif section == "monitoring":
             pdf.image_buf(charts.psi_chart(res.psi))
         elif section == "fairness":
@@ -191,6 +203,9 @@ def build_pdf(res: AnalysisResult) -> Report:
     if res.anomalies is not None:
         method += (" The anomaly score comes from an Isolation Forest trained without labels; "
                    "labels are used only to measure how many flagged records were real cases.")
+    if res.rules is not None and res.rules.comparison is not None:
+        method += (" For the rule comparison every method flags the same number of records. "
+                   "The two models score only records they were not trained on (5 folds).")
     pdf.para(method, size=8.5)
     pdf.para("Gini = 2 x AUC - 1; KS is the "
              "maximum distance between the score distributions of positive and negative cases. "

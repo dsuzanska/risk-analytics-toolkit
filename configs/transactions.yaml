@@ -14,6 +14,32 @@ segment_features: [amount, amount_to_usual, transactions_last_24h]
 n_segments: 4
 anomaly_features: [amount_to_usual, hour, transactions_last_24h, channel, country]
 anomaly_share: 0.02
+# Alert rules. All conditions of a rule must be true; limits are inclusive.
+# "Abroad" means outside Austria, because all customers in this sample are Austrian.
+# The limits (3 times the usual amount, 6 payments a day, 23:00-05:59) are my own choice.
+# They were set before looking at the results and not adjusted afterwards.
+rules:
+  - name: Night, abroad, large amount
+    when:
+      - {column: hour, any_of: [23, 0, 1, 2, 3, 4, 5]}
+      - {column: country, none_of: [AT]}
+      - {column: amount_to_usual, min: 3}
+  - name: Night, online, large amount
+    when:
+      - {column: hour, any_of: [23, 0, 1, 2, 3, 4, 5]}
+      - {column: channel, any_of: [online]}
+      - {column: amount_to_usual, min: 3}
+  - name: Many payments, large amount
+    when:
+      - {column: transactions_last_24h, min: 6}
+      - {column: amount_to_usual, min: 3}
+  - name: Many payments, abroad
+    when:
+      - {column: transactions_last_24h, min: 6}
+      - {column: country, none_of: [AT]}
+rules_note: >-
+  The fraud in this synthetic sample was generated with the same traits that the rules look
+  for. The numbers show how the comparison works, not how well it would do in a bank.
 max_missing_share: 0.2
 range_rules:
   - {column: amount, min: 0}

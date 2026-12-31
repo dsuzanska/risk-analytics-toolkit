@@ -14,7 +14,7 @@ from .pipeline import AnalysisResult
 
 @dataclass
 class Finding:
-    section: str  # data, risk, model, calibration, anomaly, monitoring, fairness
+    section: str  # data, risk, model, calibration, anomaly, rules, monitoring, fairness
     text: str
     priority: int = 2  # 1 = act now, 2 = review, 3 = for information
 
@@ -71,7 +71,7 @@ def model_findings(res: AnalysisResult) -> list[Finding]:
     base = res.models.get("logistic_regression")
     challenger = res.models.get("gradient_boosting")
     if base and challenger and None not in (base.cv_gini, challenger.cv_gini):
-        gain = round(challenger.cv_gini, 3) - round(base.cv_gini, 3)  # matches the text
+        gain = modeling.cv_gain(base, challenger)
         numbers = (f"cross-validated Gini {challenger.cv_gini:.3f} vs {base.cv_gini:.3f}, "
                    f"difference {gain:+.3f}")
         if gain >= modeling.MATERIAL_GAIN:
@@ -134,6 +134,33 @@ def anomaly_findings(res: AnalysisResult) -> list[Finding]:
     return out
 
 
+def rule_findings(res: AnalysisResult, alpha: float = 0.05) -> list[Finding]:
+    r = res.rules
+    if r is None:
+        return []
+    n, name = int(r.alerts.sum()), res.config.target_name
+    if r.comparison is None:
+        return [Finding("rules", f"{len(res.config.rules)} alert rules flag {n} records.", 2)]
+    by_method = r.comparison.set_index("method")
+    own = by_method.iloc[0]
+    text = (f"{len(res.config.rules)} alert rules flag {n} records and find "
+            f"{own['cases_found']:.0f} {name} cases ({_pct(own['recall'])} of all known cases).")
+    if not r.model:
+        out = [Finding("rules", text, 2)]
+    else:
+        found = int(by_method.loc[r.model, "cases_found"])
+        verdict = ("The difference is larger than chance would explain" if r.p_value < alpha
+                   else "The difference could be chance")
+        out = [Finding("rules", f"{text} With the same number of alerts, {r.model.lower()} finds "
+                                f"{found}. {verdict} (p = {r.p_value:.2f}).", 2),
+               Finding("rules", f"{r.only_model} cases were found only by the model and "
+                                f"{r.only_rules} only by the rules. The advantage of a rule is "
+                                "that every alert comes with its reason.", 3)]
+    if res.config.rules_note:
+        out.append(Finding("rules", res.config.rules_note, 3))
+    return out
+
+
 def monitoring_findings(res: AnalysisResult) -> list[Finding]:
     if res.psi is None:
         return []
@@ -148,7 +175,7 @@ def monitoring_findings(res: AnalysisResult) -> list[Finding]:
         prio = 1 if row["psi"] >= monitoring.MONITOR else 2
         out.append(Finding("monitoring", f"'{row['feature']}' has shifted: PSI {row['psi']:.3f} "
                                          f"({row['status']}).", prio))
-    if moved.empty:
+    if moved.empty and res.psi["psi"].notna().all():
         out.append(Finding("monitoring", "All input features are stable (PSI < 0.10).", 3))
     return out
 
@@ -178,7 +205,7 @@ def fairness_findings(res: AnalysisResult, gap_pp: float = 5.0, alpha: float = 0
 
 def all_findings(res: AnalysisResult) -> list[Finding]:
     return [*data_findings(res), *risk_findings(res), *model_findings(res),
-            *calibration_findings(res), *anomaly_findings(res),
+            *calibration_findings(res), *anomaly_findings(res), *rule_findings(res),
             *monitoring_findings(res), *fairness_findings(res)]
 
 

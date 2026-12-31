@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from analytics_toolkit import eda, load_config, run_analysis  # noqa: E402
 from analytics_toolkit.config import infer_config  # noqa: E402
 from analytics_toolkit.data_io import load_table  # noqa: E402
-from analytics_toolkit.modeling import check_target  # noqa: E402
 from analytics_toolkit.findings import key_findings  # noqa: E402
 from analytics_toolkit.pdf_report import build_pdf  # noqa: E402
 from analytics_toolkit.report import render_markdown  # noqa: E402
@@ -63,12 +62,12 @@ def pdf_bytes(_res, key):
     return bytes(build_pdf(_res).output())
 
 
-problem = check_target(df, cfg)
-if problem:
-    st.error(problem)
-    st.stop()
 key = (repr(cfg), len(df))
-res = analyse(cfg, df, key)
+try:
+    res = analyse(cfg, df, key)
+except ValueError as error:  # e.g. too few cases of one outcome
+    st.error(str(error))
+    st.stop()
 
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Rows", f"{res.n_rows:,}")
@@ -81,7 +80,7 @@ for f in key_findings(res):
     st.markdown(f"- {f.text}")
 
 tabs = st.tabs(["Profile", "Quality", "EDA", "Segments", "Models", "Calibration",
-                "Anomalies", "Stability (PSI)", "Report"])
+                "Anomalies", "Alert rules", "Stability (PSI)", "Report"])
 with tabs[0]:
     st.dataframe(res.profile, width="stretch")
 with tabs[1]:
@@ -138,13 +137,27 @@ with tabs[6]:
     else:
         st.info("Set anomaly_features in the config to screen for unusual records.")
 with tabs[7]:
+    r = res.rules
+    if r is not None:
+        if cfg.rules_note:
+            st.caption(cfg.rules_note)
+        st.dataframe(r.per_rule, width="stretch", hide_index=True)
+        if r.comparison is not None:
+            st.subheader("Same number of alerts, who finds more?")
+            st.bar_chart(r.comparison, x="method", y="cases_found", horizontal=True)
+            st.dataframe(r.comparison, width="stretch", hide_index=True)
+        st.subheader("Alerts and their reasons")
+        st.dataframe(r.examples, width="stretch", hide_index=True)
+    else:
+        st.info("Add rules to the config to use this step.")
+with tabs[8]:
     if res.psi is not None:
         st.metric("Score PSI", f"{res.score_psi:.3f}" if res.score_psi is not None else "–")
         st.caption("< 0.10 stable, 0.10–0.25 monitor, > 0.25 significant shift")
         st.dataframe(res.psi, width="stretch", hide_index=True)
     else:
         st.info("Set monitoring_path in the config to compare with a more recent sample.")
-with tabs[8]:
+with tabs[9]:
     md = render_markdown(res)
     col_a, col_b = st.columns(2)
     col_a.download_button("Download report (Markdown)", md, file_name=f"report_{cfg.name}.md")
